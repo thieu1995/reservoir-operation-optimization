@@ -5,7 +5,7 @@ import numpy as np
 
 from .water import (CAPACITY_MW, CURVES, DATA, HORIZONS, PLANT_FACTOR, Series,
                     load_dez, metrics, simulate)
-from .networks import confluence, parallel, transfer
+from .networks import confluence, delayed_network, parallel, transfer
 
 
 def hedging_rule(data, x):
@@ -32,6 +32,7 @@ OBJECTIVES = {
     "parallel": ("supply_loss", "balance_loss"),
     "transfer": ("supply_loss", "pump_loss"),
     "confluence": ("supply_loss", "hydro_loss", "flood_loss"),
+    "network": ("supply_loss", "hydro_loss", "eco_loss"),
 }
 MODELS = ("supply", "hydro", "hedging", "robust", *OBJECTIVES)
 WEIGHTED = tuple(m for m in OBJECTIVES if m != "epsilon" and len(OBJECTIVES[m]) == 2)
@@ -49,6 +50,8 @@ class Study:
 
     @property
     def dimensions(self):
+        if self.model == "network":
+            return 4 * len(self.data.inflow)
         if self.model == "confluence":
             return 36
         if self.model == "parallel":
@@ -67,8 +70,9 @@ class Study:
             return self.robust_score(x)
         if self.model == "cascade":
             return self.cascade_score(x)
-        if self.model == "confluence":
-            stats, trace = confluence(self.data, x, self.curve)
+        if self.model in THREE_OBJECTIVES:
+            simulator = confluence if self.model == "confluence" else delayed_network
+            stats, trace = simulator(self.data, x, self.curve)
             loss = sum(w * stats[k] for w, k in zip(self.preferences, OBJECTIVES[self.model]))
             return loss + 100 * stats["below_min_mcm"] / self.data.minimum, stats, trace
         if self.model in ("parallel", "transfer"):

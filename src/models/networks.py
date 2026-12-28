@@ -89,3 +89,34 @@ def confluence(data, x, curve):
     trace.update(outflow=outflow, excess=excess)
     stats.update(high_flow_mcm=excess.sum(), flood_loss=np.sum((excess / 900.) ** 2))
     return stats, trace
+
+
+def delayed_network(data, x, curve):
+    """Four stations A → C → D and B → D, with one monthly step per link."""
+    stations = {}
+    arrivals = {name: share * data.inflow for name, share in
+                zip("abcd", (.4, .3, .2, .1))}
+    # Empty channels initially. The last month's discharges remain in transit
+    # beyond the horizon instead of wrapping around to the first month.
+    transit = np.zeros_like(data.inflow, dtype=float)
+    for name, destination, schedule in zip("abcd", ("c", "d", "d", None), np.split(x, 4)):
+        tr = simulate(replace(data, inflow=arrivals[name]), schedule * data.outlet, curve)
+        stations[name] = tr
+        if destination:
+            flow = tr["release"] + tr["spill"]
+            arrivals[destination][1:] += flow[:-1]
+            transit += flow
+
+    # The town diverts controlled water at D. The remaining water plus spill
+    # supports the downstream river. Environmental releases compete with supply.
+    outlet = stations["d"]
+    delivery = np.minimum(outlet["release"], data.demand)
+    river = outlet["release"] + outlet["spill"] - delivery
+    target = .2 * data.inflow
+    gap = np.maximum(0., target - river)
+    stats, trace = combined(data, stations, delivery)
+    trace.update(river=river, target=target, transit_end=transit,
+                 transit_start=np.r_[0., transit[:-1]])
+    stats.update(final_transit_mcm=transit[-1], eco_deficit_mcm=gap.sum(),
+                 eco_loss=np.sum((gap / data.demand.max())**2))
+    return stats, trace
