@@ -27,6 +27,12 @@ def revision():
         return None
 
 
+def provenance():
+    return dict(python=platform.python_version(), git_head=revision(),
+                data_sha256=hashlib.sha256(DATA.read_bytes()).hexdigest(),
+                versions={p: version(p) for p in ("mealpy", "numpy", "scipy", "pandas", "matplotlib")})
+
+
 def run_trial(folder, study, algorithm, seed, epochs, population):
     folder.mkdir()
     start = time.perf_counter()
@@ -62,7 +68,7 @@ def frontier(trials, objectives=OBJECTIVES["tradeoff"]):
     first, second = objectives
     ordered = feasible.sort_values([first, second])
     # In ascending first loss order only a strict improvement in the second survives.
-    previous = ordered[second].cummin().shift(fill_value=np.inf)
+    previous = ordered[second].astype(float).cummin().shift(fill_value=np.inf)
     return ordered[ordered[second] < previous]
 
 
@@ -104,9 +110,7 @@ def experiment(models=("supply",), algorithms=("DE",), months=(60,), seeds=(20,)
         raise ValueError("Unknown curve")
     root = Path(output or datetime.now().strftime("results/%Y%m%d-%H%M%S-%f"))
     root.mkdir(parents=True, exist_ok=False)
-    metadata = dict(python=platform.python_version(), git_head=revision(),
-                    data_sha256=hashlib.sha256(DATA.read_bytes()).hexdigest(),
-                    versions={p: version(p) for p in ("mealpy", "numpy", "scipy", "pandas", "matplotlib")},
+    metadata = dict(**provenance(),
                     models=models, algorithms=algorithms, months=months, seeds=seeds,
                     epochs=epochs, population=population, curve=curve,
                     evaporation=evaporation, inflow_factor=inflow_factor, weights=weights,

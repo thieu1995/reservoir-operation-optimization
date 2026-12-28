@@ -1,5 +1,6 @@
 """Turn one completed experiment into figures and comparison tables."""
 import argparse
+import json
 from itertools import combinations
 from pathlib import Path
 
@@ -64,10 +65,30 @@ def paired_results(trials):
                        ties=(delta == 0).sum(), losses=(delta > 0).sum())
 
 
+def plot_front(out, model, n, subset, front, name):
+    x, y, *other = OBJECTIVES[model]
+    fig, ax = plt.subplots(figsize=(6, 4))
+    ax.scatter(subset[x], subset[y], color="#9dabb8", label="Candidates")
+    if other and not front.empty:
+        points = ax.scatter(front[x], front[y], c=front[other[0]], label="Feasible nondominated")
+        fig.colorbar(points, ax=ax, label=other[0])
+    else:
+        ax.scatter(front[x], front[y], color="#007c83", label="Feasible nondominated")
+    ax.set(title=f"{model.title()} · {n} months", xlabel=x, ylabel=y)
+    ax.legend(frameon=False)
+    save(fig, out / name)
+
+
 def report(root):
-    trials = pd.read_csv(root / "trials.csv")
     out = root / "report"
     out.mkdir(exist_ok=True)
+    if (root / "pareto.csv").exists():
+        settings = json.loads((root / "settings.json").read_text())
+        plot_front(out, settings["model"], settings["months"], pd.read_csv(root / "population.csv"),
+                   pd.read_csv(root / "pareto.csv"), "pareto")
+        return out
+
+    trials = pd.read_csv(root / "trials.csv")
     # Rank only within one formulation, length and weight. Ties share ranks.
     table = trials.pivot_table(index=GROUP, columns="algorithm", values="score", aggfunc="median")
     table.to_csv(out / "medians.csv")
@@ -86,17 +107,7 @@ def report(root):
         n = int(parts[-1])
         model = parts[1] if len(parts) == 3 else "tradeoff"
         subset = trials[(trials.model == model) & (trials.months == n)]
-        x, y, *other = OBJECTIVES[model]
-        fig, ax = plt.subplots(figsize=(6, 4))
-        ax.scatter(subset[x], subset[y], color="#9dabb8", label="Trials")
-        if other and not front.empty:
-            points = ax.scatter(front[x], front[y], c=front[other[0]], label="Feasible nondominated")
-            fig.colorbar(points, ax=ax, label=other[0])
-        else:
-            ax.scatter(front[x], front[y], color="#007c83", label="Feasible nondominated")
-        ax.set(title=f"{model.title()} · {n} months", xlabel=x, ylabel=y)
-        ax.legend(frameon=False)
-        save(fig, out / csv.stem)
+        plot_front(out, model, n, subset, front, csv.stem)
     return out
 
 

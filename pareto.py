@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from run import frontier, revision
+from run import frontier, provenance
 from src.models.nsga2 import optimize
 from src.models.problem import CURVES, HORIZONS, OBJECTIVES, Study, load_dez
 
@@ -37,7 +37,7 @@ def search(model="tradeoff", months=60, seeds=(20,), generations=30, population=
     settings = dict(algorithm="NSGA-II", model=model, months=months, seeds=seeds,
                     population=population, generations=generations, curve=curve,
                     inflow_factor=inflow_factor, evaporation=evaporation, objectives=objectives,
-                    min_reliability=min_reliability, git_head=revision(), numpy=np.__version__)
+                    min_reliability=min_reliability, **provenance())
     (root / "settings.json").write_text(json.dumps(settings, indent=2))
     rows, histories = [], []
     for seed in seeds:
