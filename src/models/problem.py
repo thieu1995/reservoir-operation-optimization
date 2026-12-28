@@ -82,7 +82,21 @@ def metrics(data, trace):
     )
 
 
-MODELS = ("supply", "hydro", "tradeoff")
+def hedging_rule(data, x):
+    """Twelve seasonal thresholds plus one shared minimum delivery fraction."""
+    thresholds = x[:12] * (data.maximum - data.minimum)
+    floor = x[12]
+
+    def request(t, active):
+        threshold = thresholds[t % 12]
+        # Ration progressively when available water falls below the threshold.
+        fraction = 1. if active >= threshold else floor + (1 - floor) * active / threshold
+        return fraction * data.demand[t]
+
+    return request
+
+
+MODELS = ("supply", "hydro", "tradeoff", "hedging")
 
 
 @dataclass(frozen=True)
@@ -94,15 +108,21 @@ class Study:
 
     @property
     def dimensions(self):
+        if self.model == "hedging":
+            return 13
         return len(self.data.inflow)
 
     def evaluate(self, x):
         """Decode unit-interval decisions and return scalar loss, diagnostics and trace."""
-        trace = simulate(self.data, x * self.data.outlet, self.curve)
+        request = (hedging_rule(self.data, x) if self.model == "hedging"
+                   else x * self.data.outlet)
+        trace = simulate(self.data, request, self.curve)
         stats = metrics(self.data, trace)
         if self.model == "tradeoff":
             # Both losses are dimensionless sums over the same months.
             loss = self.weight * stats["supply_loss"] + (1 - self.weight) * stats["hydro_loss"]
+        elif self.model == "hedging":
+            loss = stats["supply_loss"]
         else:
             loss = stats[self.model + "_loss"]
         return loss + 100 * stats["below_min_mcm"] / self.data.minimum, stats, trace
