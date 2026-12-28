@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 from src.models.mha import ALGORITHMS, solve
-from src.models.problem import CURVES, DATA, HORIZONS, MODELS, Study, load_dez
+from src.models.problem import CURVES, DATA, HORIZONS, MODELS, WEIGHTED, Study, load_dez
 
 
 def run_trial(folder, study, algorithm, seed, epochs, population):
@@ -69,10 +69,10 @@ def experiment(models=("supply",), algorithms=("DE",), months=(60,), seeds=(20,)
     rows = []
     for model, n in product(models, months):
         data = load_dez(n, evaporation, inflow_factor)
-        grid = weights if model in ("tradeoff", "environment") else [0.5]
+        grid = weights if model in WEIGHTED else [0.5]
         for weight, algorithm, seed in product(grid, algorithms, seeds):
             study = Study(model, data, curve, weight)
-            setting = f"w{weight}" if model in ("tradeoff", "environment") else "default"
+            setting = f"w{weight}" if model in WEIGHTED else "default"
             folder = root / f"{model}-{n}-{setting}-{algorithm}-{seed}"
             result = run_trial(folder, study, algorithm, seed, epochs, population)
             rows.append(dict(model=model, months=n, setting=setting, **result))
@@ -98,7 +98,7 @@ def main(default_models=None):
     parser.add_argument("--population", type=int, default=20)
     parser.add_argument("--curve", choices=CURVES, default="weed")
     parser.add_argument("--weights", nargs="+", type=float, default=[0.5],
-                        help="Supply weights for tradeoff and environment.")
+                        help="Supply weights for " + ", ".join(WEIGHTED))
     parser.add_argument("--no-evaporation", dest="evaporation", action="store_false")
     parser.add_argument("--inflow-factor", type=float, default=1.)
     parser.add_argument("--output", help="New directory, defaults to results/<timestamp>")

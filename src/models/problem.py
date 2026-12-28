@@ -96,7 +96,8 @@ def hedging_rule(data, x):
     return request
 
 
-MODELS = ("supply", "hydro", "tradeoff", "hedging", "robust", "environment")
+MODELS = ("supply", "hydro", "tradeoff", "hedging", "robust", "environment", "flood")
+WEIGHTED = ("tradeoff", "environment", "flood")
 
 
 @dataclass(frozen=True)
@@ -108,6 +109,8 @@ class Study:
 
     @property
     def dimensions(self):
+        if self.model == "flood":
+            return 12
         if self.model in ("hedging", "robust"):
             return 13
         return len(self.data.inflow)
@@ -116,8 +119,16 @@ class Study:
         """Decode unit-interval decisions and return scalar loss, diagnostics and trace."""
         if self.model == "robust":
             return self.robust_score(x)
-        request = (hedging_rule(self.data, x) if self.model == "hedging"
-                   else x * self.data.outlet)
+        if self.model == "hedging":
+            request = hedging_rule(self.data, x)
+        elif self.model == "flood":
+            # Draw down toward a seasonal target, subject to outlet capacity.
+            targets = x * (self.data.maximum - self.data.minimum)
+
+            def request(t, active):
+                return max(0., active - targets[t % 12])
+        else:
+            request = x * self.data.outlet
         trace = simulate(self.data, request, self.curve)
         if self.model == "environment":
             # Illustrative pass-through target below the diversion. Spill stays in
@@ -133,6 +144,15 @@ class Study:
             loss = self.weight * stats["supply_loss"] + (1 - self.weight) * stats["hydro_loss"]
         elif self.model == "hedging":
             loss = stats["supply_loss"]
+        elif self.model == "flood":
+            # A monthly high-flow proxy only. Actual flood routing needs finer time steps.
+            outflow = trace["release"] + trace["spill"]
+            excess = np.maximum(0., outflow - 900.)
+            trace.update(outflow=outflow, excess=excess,
+                         target_storage=np.resize(targets, len(outflow)) + self.data.minimum)
+            stats.update(high_flow_mcm=excess.sum(), high_flow_months=np.count_nonzero(excess),
+                         flood_loss=np.sum((excess / 900.) ** 2))
+            loss = self.weight * stats["supply_loss"] + (1 - self.weight) * stats["flood_loss"]
         elif self.model == "environment":
             gap = np.maximum(0., target - river)
             stats.update(eco_deficit_mcm=gap.sum(), eco_reliability=np.mean(gap <= 1e-8),
