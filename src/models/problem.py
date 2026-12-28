@@ -1,131 +1,103 @@
-#!/usr/bin/env python
-# Created by "Thieu" at 17:13, 23/11/2022 ----------%                                                                               
-#       Email: nguyenthieu2102@gmail.com            %                                                    
-#       Github: https://github.com/thieu1995        %                         
-# --------------------------------------------------%
+"""Monthly Dez experiments. All volumes in million cubic metres (MCM)."""
+from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
-from mealpy.utils.problem import Problem
 from scipy.io import loadmat
 
-
-class WaterSupplyReservoirProblem(Problem):
-    def __init__(self, lb=None, ub=None, minmax="min", name="Water Supply Reservoir Problem", datafile=None, **kwargs):
-        self.NT = len(lb)  # Number of time-step
-
-        self.D_max = 831.10  # Maximum of demand (MCM)
-        self.S_initial = 1430  # The initial storage of reservoir (Million Cubic Meters - MCM)
-        self.S_min = 830
-        self.S_max = 3340
-
-        self.x0 = 11.291
-        self.x1 = 0.0157
-        self.x2 = self.x3 = 0
-
-        self.Storage = np.zeros(self.NT)  # Storage of reservoir in the of periods
-
-        self.MUL = 0.3858  # A coefficient for converting Release(i,1) from MCM/month to M3/s ( 1e6 / 30*24*3600 )
-        self.C_min = 100  # Used to calculate penalty function
-        self.g = 9.81
-        self.eta = 0.9
-        self.PF = 0.417
-
-        data = loadmat(datafile)
-        self.Inflow = data[f"Inflow{self.NT}"].flatten()
-        self.Demand = data[f"Demand{self.NT}"].flatten()
-        self.Loss = data[f"Loss{self.NT}"].flatten()
-
-        super().__init__(lb, ub, minmax, **kwargs)
-        self.name = f"{name} {self.n_dims}-month"
-        self.filename = f"wsrp_{self.n_dims}m"
-
-    def fit_func(self, solution):
-        R = solution.copy()
-        self.Storage[0] = self.S_initial + self.Inflow[0] - R[0] - (self.Loss[0]/1000)*(self.x0 + self.x1*self.S_initial)
-
-        self.Pen_min = np.zeros(self.NT)
-        if self.Storage[0] < self.S_min:    # Always store more than min, less than min will be punished
-            self.Pen_min[0] = self.C_min * (1 - self.Storage[0] / self.S_min)
-        if self.Storage[0] > self.S_max:
-            self.Storage[0] = self.S_max
-
-        for idx in range(1, self.NT):
-            self.Storage[idx] = self.Storage[idx-1] + self.Inflow[idx] - R[idx] - (self.Loss[idx]/1000)*(self.x0 + self.x1*self.Storage[idx-1])
-            if self.Storage[idx] < self.S_min:
-                self.Pen_min[idx] = self.C_min * (1 - self.Storage[idx] / self.S_min)
-            if self.Storage[idx] > self.S_max:
-                self.Storage[idx] = self.S_max
-
-        # Fit = Objective Function + Penalty Function
-        objs = ((R - self.Demand)/self.D_max)**2
-        return np.sum(objs) + np.sum(self.Pen_min)
+DATA = Path(__file__).resolve().parents[1] / "data" / "Dez_data.mat"
+HORIZONS = (60, 240, 480)
+# Coefficients in ascending powers of storage. See README before comparing scores.
+CURVES = {
+    "weed": (249.833, 0.05872, -1.73e-5, 1.526e-9),
+    "pdf": (249.83364, 0.58720, -1.37e-5, 1.526e-9),
+    "legacy": (249.83364, 0.58720, -1.37e-5, 1.562e-9),
+}
+CAPACITY_MW = 650.0
+PLANT_FACTOR = 0.417
 
 
-class HydropowerReservoirOperationProblem(Problem):
-    def __init__(self, lb=None, ub=None, minmax="min", name="Hydropower Reservoir Operation Problem", datafile=None, **kwargs):
-        self.NT = len(lb)   # Number of time-step
-        self.D_max = 831.10     # Maximum of demand (MCM)
-        self.S_initial = 1430   # The initial storage of reservoir (Million Cubic Meters - MCM)
-        self.S_min = 830
-        self.S_max = 3340
-        self.TWL = 172 # tail water level in downstream is assumed constant at 172 m above sea level (m)
-        self.power = 650 # Total capacity of hydroelectric plant (MegaWats - MW)
+@dataclass(frozen=True)
+class Series:
+    inflow: np.ndarray
+    demand: np.ndarray
+    loss_mm: np.ndarray
+    initial: float = 1430.
+    minimum: float = 830.
+    maximum: float = 3340.
+    outlet: float = 1000.
 
-        self.a = 249.83364
-        self.b = 0.58720
-        self.c = -1.37e-5
-        self.d = 1.562e-9
 
-        self.x0 = 11.291
-        self.x1 = 0.0157
-        self.x2 = self.x3 = 0
+def load_dez(months, evaporation=True, inflow_factor=1.0):
+    if months not in HORIZONS or not np.isfinite(inflow_factor) or inflow_factor < 0:
+        raise ValueError("Expected 60, 240 or 480 months and a finite nonnegative inflow factor")
+    data = loadmat(DATA)
+    inflow, demand, loss = (data[key + str(months)].ravel().astype(float)
+                            for key in ("Inflow", "Demand", "Loss"))
+    return Series(inflow * inflow_factor, demand, loss if evaporation else np.zeros(months))
 
-        self.H_initial = self.a + self.b * self.S_initial + self.c * self.S_initial**2 + self.d * self.S_initial**3
-        self.Storage = np.zeros(self.NT)        # Storage of reservoir in the of periods
-        self.H = np.zeros(self.NT)              # Water Elevation of reservoir in the of periods
-        self.p_t = np.zeros(self.NT)            # Power generated in the periods (MW)
-        self.h_t = np.zeros(self.NT)            # Mean water elevation in the of periods
 
-        self.MUL = 0.3858               # A coefficient for converting Release(i,1) from MCM/month to M3/s ( 1e6 / 30*24*3600 )
-        self.C_min = 100                # Used to calculate penalty function
-        self.g = 9.81
-        self.eta = 0.9
-        self.PF = 0.417
+def simulate(data, request, curve="weed"):
+    """Request can be a schedule or a rule of (month index, available active water)."""
+    n = len(data.inflow)
+    storage = np.empty(n + 1)
+    storage[0] = data.initial
+    requested, release, loss, spill = np.empty((4, n))
+    feedback = callable(request)
+    for t, inflow in enumerate(data.inflow):
+        # Negative net evaporation represents a gain. Limit losses to water present.
+        area = 11.291 + 0.0157 * storage[t]
+        loss[t] = min(data.loss_mm[t] * area / 1000, storage[t] + inflow)
+        water = storage[t] + inflow - loss[t]
+        active = max(0., water - data.minimum)
+        requested[t] = request(t, active) if feedback else request[t]
+        # Repair infeasible releases before scoring. Never manufacture water in drought.
+        release[t] = min(max(0., requested[t]), data.outlet, active)
+        spill[t] = max(0., water - release[t] - data.maximum)
+        storage[t+1] = water - release[t] - spill[t]
 
-        data = loadmat(datafile)
-        self.Inflow = data[f"Inflow{self.NT}"].flatten()
-        self.Demand = data[f"Demand{self.NT}"].flatten()
-        self.Loss = data[f"Loss{self.NT}"].flatten()
+    level = np.polynomial.polynomial.polyval(storage, CURVES[curve])
+    head = (level[:-1] + level[1:]) / 2 - 172.
+    # Convert MCM per 30-day month to m³/s. Spill bypasses the turbine.
+    flow = release * 1e6 / (30 * 86400)
+    power = np.clip(9.81 * 0.9 * flow * head / (1000 * PLANT_FACTOR), 0, CAPACITY_MW)
+    return dict(inflow=data.inflow, demand=data.demand, start=storage[:-1], loss=loss,
+                requested=requested, release=release, spill=spill, end=storage[1:],
+                head_m=head, power_mw=power)
 
-        super().__init__(lb, ub, minmax, **kwargs)
-        self.name = f"{name} {self.n_dims}-month"
-        self.filename = f"hrop_{self.n_dims}m"
 
-    def fit_func(self, solution):
-        R = solution.copy()
-        self.Storage[0] = self.S_initial + self.Inflow[0] - R[0] - (self.Loss[0]/1000)*(self.x0 + self.x1*self.S_initial)
-        self.Pen_min = np.zeros(self.NT)
-        if self.Storage[0] < self.S_min:    # Always store more than min, less than min will be punished
-            self.Pen_min[0] = self.C_min * (1 - self.Storage[0] / self.S_min)
-        if self.Storage[0] > self.S_max:
-            self.Storage[0] = self.S_max
+def metrics(data, trace):
+    error = data.demand - trace["release"]
+    deficit = np.maximum(error, 0.)
+    power = trace["power_mw"]
+    return dict(
+        supply_loss=np.sum((error / data.demand.max()) ** 2),
+        hydro_loss=np.sum(1 - power / CAPACITY_MW),
+        deficit_mcm=deficit.sum(), worst_deficit_mcm=deficit.max(),
+        reliability=np.mean(deficit <= 1e-8),
+        volume_reliability=1 - deficit.sum() / data.demand.sum(),
+        energy_gwh=power.sum() * PLANT_FACTOR * 30 * 24 / 1000,
+        spill_mcm=trace["spill"].sum(), final_mcm=trace["end"][-1],
+        below_min_mcm=np.maximum(data.minimum - trace["end"], 0.).sum(),
+    )
 
-        self.H[0] = self.a + self.b * self.Storage[0] + self.c * self.Storage[0]**2 + self.d * self.Storage[0]**3
-        self.h_t[0] = (self.H_initial + self.H[0]) / 2 - self.TWL
-        self.p_t[0] = min((self.g * self.eta * R[0]) / self.PF * (self.h_t[0] / 1000) * self.MUL, self.power)
 
-        for idx in range(1, self.NT):
-            self.Storage[idx] = self.Storage[idx-1] + self.Inflow[idx] - R[idx] - (self.Loss[idx]/1000)*(self.x0 + self.x1*self.Storage[idx-1])
+MODELS = ("supply", "hydro")
 
-            if self.Storage[idx] < self.S_min:
-                self.Pen_min[idx] = self.C_min * (1 - self.Storage[idx] / self.S_min)
-            if self.Storage[idx] > self.S_max:
-                self.Storage[idx] = self.S_max
 
-            self.H[idx] = self.a + self.b * self.Storage[idx] + self.c * self.Storage[idx]**2 + self.d * self.Storage[idx]**3
-            self.h_t[idx] = (self.H[idx-1] + self.H[idx]) / 2 - self.TWL
-            self.p_t[idx] = min((self.g * self.eta * R[idx]) / self.PF * (self.h_t[idx] / 1000) * self.MUL, self.power)
+@dataclass(frozen=True)
+class Study:
+    model: str
+    data: Series
+    curve: str = "weed"
 
-        # Fit = Objective Function + Penalty Function
-        objs = 1 - self.p_t / self.power
-        return np.sum(objs) + np.sum(self.Pen_min)
+    @property
+    def dimensions(self):
+        return len(self.data.inflow)
+
+    def evaluate(self, x):
+        """Decode unit-interval decisions and return scalar loss, diagnostics and trace."""
+        trace = simulate(self.data, x * self.data.outlet, self.curve)
+        stats = metrics(self.data, trace)
+        loss = stats[self.model + "_loss"]
+        return loss + 100 * stats["below_min_mcm"] / self.data.minimum, stats, trace
