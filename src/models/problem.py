@@ -1,5 +1,5 @@
 """Monthly Dez experiments. All volumes in million cubic metres (MCM)."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -96,7 +96,7 @@ def hedging_rule(data, x):
     return request
 
 
-MODELS = ("supply", "hydro", "tradeoff", "hedging")
+MODELS = ("supply", "hydro", "tradeoff", "hedging", "robust")
 
 
 @dataclass(frozen=True)
@@ -108,12 +108,14 @@ class Study:
 
     @property
     def dimensions(self):
-        if self.model == "hedging":
+        if self.model in ("hedging", "robust"):
             return 13
         return len(self.data.inflow)
 
     def evaluate(self, x):
         """Decode unit-interval decisions and return scalar loss, diagnostics and trace."""
+        if self.model == "robust":
+            return self.robust_score(x)
         request = (hedging_rule(self.data, x) if self.model == "hedging"
                    else x * self.data.outlet)
         trace = simulate(self.data, request, self.curve)
@@ -126,3 +128,20 @@ class Study:
         else:
             loss = stats[self.model + "_loss"]
         return loss + 100 * stats["below_min_mcm"] / self.data.minimum, stats, trace
+
+    def robust_score(self, x):
+        """One shared policy across three scenarios, with equal mean and worst-case weights."""
+        baseline = replace(self, model="hedging")
+        nominal, stats, trace = baseline.evaluate(x)
+        scores = [nominal]
+        # Two hypothetical stresses. Reuse the same decision without looking ahead.
+        pulse = self.data.inflow.copy()
+        pulse[12:36] *= .5
+        for label, inflow in [("dry", .75 * self.data.inflow), ("pulse", pulse)]:
+            scenario = replace(self.data, inflow=inflow)
+            score, _, stressed = replace(baseline, data=scenario).evaluate(x)
+            scores.append(score)
+            stats[label + "_score"] = score
+            trace.update({label + "_" + k: v for k, v in stressed.items()})
+        stats.update(nominal_score=nominal, mean_score=np.mean(scores), worst_score=max(scores))
+        return .5 * (stats["mean_score"] + stats["worst_score"]), stats, trace
