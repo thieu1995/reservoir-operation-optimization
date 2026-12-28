@@ -14,7 +14,8 @@ import numpy as np
 import pandas as pd
 
 from src.models.mha import ALGORITHMS, solve
-from src.models.problem import CURVES, DATA, HORIZONS, MODELS, OBJECTIVES, WEIGHTED, Study, load_dez
+from src.models.problem import (CURVES, DATA, HORIZONS, MODELS, OBJECTIVES, THREE_OBJECTIVES,
+                                WEIGHTED, Study, load_dez)
 
 
 def revision():
@@ -51,6 +52,13 @@ def frontier(trials, objectives=OBJECTIVES["tradeoff"]):
     feasible = trials[trials.below_min_mcm <= 1e-8]
     if "reliability_gap" in feasible:
         feasible = feasible[feasible.reliability_gap.fillna(0.) <= 1e-10]
+    if len(objectives) > 2:
+        # A point can survive in three dimensions even when its projection
+        # onto supply and energy is dominated. Compare every coordinate.
+        unique = feasible.drop_duplicates(list(objectives))
+        values = unique[list(objectives)].to_numpy()
+        keep = [not np.any(np.all(values <= p, axis=1) & np.any(values < p, axis=1)) for p in values]
+        return unique.loc[keep].sort_values(list(objectives))
     first, second = objectives
     ordered = feasible.sort_values([first, second])
     # In ascending first loss order only a strict improvement in the second survives.
@@ -58,8 +66,11 @@ def frontier(trials, objectives=OBJECTIVES["tradeoff"]):
     return ordered[ordered[second] < previous]
 
 
-def settings(model, weights, thresholds):
-    if model == "epsilon":
+def settings(model, weights, thresholds, preferences):
+    if model in THREE_OBJECTIVES:
+        for pref in preferences:
+            yield "p" + "_".join(map(str, pref)), dict(preferences=pref)
+    elif model == "epsilon":
         for r in thresholds:
             yield f"r{r}", dict(min_reliability=r)
     elif model in WEIGHTED:
@@ -71,7 +82,12 @@ def settings(model, weights, thresholds):
 
 def experiment(models=("supply",), algorithms=("DE",), months=(60,), seeds=(20,),
                epochs=30, population=20, curve="weed", evaporation=True, inflow_factor=1.,
-               output=None, weights=(0.5,), thresholds=(0.75,)):
+               output=None, weights=(0.5,), thresholds=(0.75,), preferences=((1/3, 1/3, 1/3),)):
+    preferences = [tuple(map(float, p)) for p in preferences]
+    if not preferences or len(set(preferences)) != len(preferences) or any(
+            len(p) != 3 or min(p) < 0 or abs(sum(p) - 1) > 1e-9 or not np.isfinite(p).all()
+            for p in preferences):
+        raise ValueError("Provide unique triples of nonnegative weights summing to one")
     if not thresholds or len(set(thresholds)) != len(thresholds) or not all(0 <= r <= 1 for r in thresholds):
         raise ValueError("Reliability thresholds must be unique and in [0, 1]")
     if not weights or len(set(weights)) != len(weights) or not all(0 <= w <= 1 for w in weights):
@@ -93,12 +109,13 @@ def experiment(models=("supply",), algorithms=("DE",), months=(60,), seeds=(20,)
                     versions={p: version(p) for p in ("mealpy", "numpy", "scipy", "pandas", "matplotlib")},
                     models=models, algorithms=algorithms, months=months, seeds=seeds,
                     epochs=epochs, population=population, curve=curve,
-                    evaporation=evaporation, inflow_factor=inflow_factor, weights=weights, thresholds=thresholds)
+                    evaporation=evaporation, inflow_factor=inflow_factor, weights=weights,
+                    thresholds=thresholds, preferences=preferences)
     (root / "settings.json").write_text(json.dumps(metadata, indent=2))
     rows = []
     for model, n in product(models, months):
         data = load_dez(n, evaporation, inflow_factor)
-        grid = settings(model, weights, thresholds)
+        grid = settings(model, weights, thresholds, preferences)
         for (setting, options), algorithm, seed in product(grid, algorithms, seeds):
             study = Study(model, data, curve, **options)
             folder = root / f"{model}-{n}-{setting}-{algorithm}-{seed}"
@@ -132,6 +149,8 @@ def main(default_models=None):
     parser.add_argument("--curve", choices=CURVES, default="weed")
     parser.add_argument("--thresholds", nargs="+", type=float, default=[0.75],
                         help="Minimum volumetric reliabilities for epsilon.")
+    parser.add_argument("--preferences", nargs="+", type=lambda s: tuple(map(float, s.split(","))),
+                        default=[(1/3, 1/3, 1/3)], help="Three weights, e.g. 0.6,0.3,0.1")
     parser.add_argument("--weights", nargs="+", type=float, default=[0.5],
                         help="Supply weights for " + ", ".join(WEIGHTED))
     parser.add_argument("--no-evaporation", dest="evaporation", action="store_false")

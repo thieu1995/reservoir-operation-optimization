@@ -62,3 +62,30 @@ def transfer(data, x, curve):
     stats.update(pumping_gwh=pumping.sum(), net_gwh=stats["energy_gwh"] - pumping.sum(),
                  transfer_mcm=exported.sum(), pump_loss=np.sum(exported / 200.))
     return stats, trace
+
+
+def confluence(data, x, curve):
+    """Two tributary headwater reservoirs discharge into a common lower reservoir."""
+    stations = {}
+    routed = .2 * data.inflow
+    # Seasonal target storage uses 12 parameters per reservoir. Draw down
+    # whenever the available active water exceeds the current month's target.
+    for name, share, rule in zip(("a", "b", "c"), (.45, .35, .2), np.split(x, 3)):
+        inflow = routed if name == "c" else share * data.inflow
+        targets = rule * (data.maximum - data.minimum)
+
+        def request(t, active):
+            return max(0., active - targets[t % 12])
+
+        tr = simulate(replace(data, inflow=inflow), request, curve)
+        stations[name] = tr
+        if name != "c":
+            routed = routed + tr["release"] + tr["spill"]
+
+    lower = stations["c"]
+    stats, trace = combined(data, stations, lower["release"])
+    outflow = lower["release"] + lower["spill"]
+    excess = np.maximum(0., outflow - 900.)
+    trace.update(outflow=outflow, excess=excess)
+    stats.update(high_flow_mcm=excess.sum(), flood_loss=np.sum((excess / 900.) ** 2))
+    return stats, trace

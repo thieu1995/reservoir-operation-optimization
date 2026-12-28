@@ -42,7 +42,8 @@ def operation(root, run, path):
     water.bar(t, tr.spill, color="#e5934a", label="Spill")
     water.set(title=run, ylabel="Volume (MCM)")
     storage.plot(t, tr.end, color="#007c83", label="End storage")
-    for key in ["upper_end", "target_storage", "dry_end", "pulse_end"]:
+    for key in ["upper_end", "target_storage", "dry_end", "pulse_end",
+                "a_end", "b_end", "c_end", "d_end", "donor_end", "buyer_end"]:
         if key in tr:
             storage.plot(t, tr[key], "--", label=key.replace("_", " ").title())
     storage.set(xlabel="Month", ylabel="Storage (MCM)")
@@ -85,10 +86,14 @@ def report(root):
         n = int(parts[-1])
         model = parts[1] if len(parts) == 3 else "tradeoff"
         subset = trials[(trials.model == model) & (trials.months == n)]
-        x, y = OBJECTIVES[model]
+        x, y, *other = OBJECTIVES[model]
         fig, ax = plt.subplots(figsize=(6, 4))
         ax.scatter(subset[x], subset[y], color="#9dabb8", label="Trials")
-        ax.scatter(front[x], front[y], color="#007c83", label="Feasible nondominated")
+        if other and not front.empty:
+            points = ax.scatter(front[x], front[y], c=front[other[0]], label="Feasible nondominated")
+            fig.colorbar(points, ax=ax, label=other[0])
+        else:
+            ax.scatter(front[x], front[y], color="#007c83", label="Feasible nondominated")
         ax.set(title=f"{model.title()} · {n} months", xlabel=x, ylabel=y)
         ax.legend(frameon=False)
         save(fig, out / csv.stem)
