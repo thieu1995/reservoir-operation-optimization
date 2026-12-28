@@ -96,8 +96,16 @@ def hedging_rule(data, x):
     return request
 
 
-MODELS = ("supply", "hydro", "tradeoff", "hedging", "robust", "environment", "flood", "cascade")
-WEIGHTED = ("tradeoff", "environment", "flood", "cascade")
+# All vector objectives are minimized. Keep unrelated formulations separate.
+OBJECTIVES = {
+    "tradeoff": ("supply_loss", "hydro_loss"),
+    "environment": ("supply_loss", "eco_loss"),
+    "flood": ("supply_loss", "flood_loss"),
+    "cascade": ("supply_loss", "hydro_loss"),
+    "epsilon": ("deficit_mcm", "hydro_loss"),
+}
+MODELS = ("supply", "hydro", "hedging", "robust", *OBJECTIVES)
+WEIGHTED = tuple(m for m in OBJECTIVES if m != "epsilon")
 
 
 @dataclass(frozen=True)
@@ -106,6 +114,7 @@ class Study:
     data: Series
     curve: str = "weed"
     weight: float = 0.5
+    min_reliability: float = 0.75
 
     @property
     def dimensions(self):
@@ -143,7 +152,13 @@ class Study:
             river = trace["release"] + trace["spill"] - delivery
             trace.update(target=target, delivery=delivery, river=river)
         stats = metrics(self.data, trace)
-        if self.model == "tradeoff":
+        if self.model == "epsilon":
+            # Maximize energy subject to a minimum fraction of demand delivered.
+            # Feasible scores are in [0, 1]. Infeasible ones prioritize the gap.
+            gap = max(0., self.min_reliability - stats["volume_reliability"])
+            stats.update(reliability_gap=gap, min_reliability=self.min_reliability)
+            loss = 2 + gap if gap > 1e-10 else stats["hydro_loss"] / len(self.data.inflow)
+        elif self.model == "tradeoff":
             # Both losses are dimensionless sums over the same months.
             loss = self.weight * stats["supply_loss"] + (1 - self.weight) * stats["hydro_loss"]
         elif self.model == "hedging":

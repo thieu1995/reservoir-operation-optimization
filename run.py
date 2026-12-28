@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from src.models.mha import ALGORITHMS, solve
-from src.models.problem import CURVES, DATA, HORIZONS, MODELS, WEIGHTED, Study, load_dez
+from src.models.problem import CURVES, DATA, HORIZONS, MODELS, OBJECTIVES, WEIGHTED, Study, load_dez
 
 
 def revision():
@@ -46,18 +46,34 @@ def run_trial(folder, study, algorithm, seed, epochs, population):
                 **stats)
 
 
-def frontier(trials):
+def frontier(trials, objectives=OBJECTIVES["tradeoff"]):
     """Keep distinct nondominated feasible outcomes for a single horizon."""
     feasible = trials[trials.below_min_mcm <= 1e-8]
-    ordered = feasible.sort_values(["supply_loss", "hydro_loss"])
-    # In ascending supply loss order only a strict improvement in hydro survives.
-    previous = ordered.hydro_loss.cummin().shift(fill_value=np.inf)
-    return ordered[ordered.hydro_loss < previous]
+    if "reliability_gap" in feasible:
+        feasible = feasible[feasible.reliability_gap.fillna(0.) <= 1e-10]
+    first, second = objectives
+    ordered = feasible.sort_values([first, second])
+    # In ascending first loss order only a strict improvement in the second survives.
+    previous = ordered[second].cummin().shift(fill_value=np.inf)
+    return ordered[ordered[second] < previous]
+
+
+def settings(model, weights, thresholds):
+    if model == "epsilon":
+        for r in thresholds:
+            yield f"r{r}", dict(min_reliability=r)
+    elif model in WEIGHTED:
+        for w in weights:
+            yield f"w{w}", dict(weight=w)
+    else:
+        yield "default", {}
 
 
 def experiment(models=("supply",), algorithms=("DE",), months=(60,), seeds=(20,),
                epochs=30, population=20, curve="weed", evaporation=True, inflow_factor=1.,
-               output=None, weights=(0.5,)):
+               output=None, weights=(0.5,), thresholds=(0.75,)):
+    if not thresholds or len(set(thresholds)) != len(thresholds) or not all(0 <= r <= 1 for r in thresholds):
+        raise ValueError("Reliability thresholds must be unique and in [0, 1]")
     if not weights or len(set(weights)) != len(weights) or not all(0 <= w <= 1 for w in weights):
         raise ValueError("Supply weights must be unique and in [0, 1]")
     if not 1 <= epochs <= 100000 or not 10 <= population <= 10000:
@@ -77,15 +93,14 @@ def experiment(models=("supply",), algorithms=("DE",), months=(60,), seeds=(20,)
                     versions={p: version(p) for p in ("mealpy", "numpy", "scipy", "pandas", "matplotlib")},
                     models=models, algorithms=algorithms, months=months, seeds=seeds,
                     epochs=epochs, population=population, curve=curve,
-                    evaporation=evaporation, inflow_factor=inflow_factor, weights=weights)
+                    evaporation=evaporation, inflow_factor=inflow_factor, weights=weights, thresholds=thresholds)
     (root / "settings.json").write_text(json.dumps(metadata, indent=2))
     rows = []
     for model, n in product(models, months):
         data = load_dez(n, evaporation, inflow_factor)
-        grid = weights if model in WEIGHTED else [0.5]
-        for weight, algorithm, seed in product(grid, algorithms, seeds):
-            study = Study(model, data, curve, weight)
-            setting = f"w{weight}" if model in WEIGHTED else "default"
+        grid = settings(model, weights, thresholds)
+        for (setting, options), algorithm, seed in product(grid, algorithms, seeds):
+            study = Study(model, data, curve, **options)
             folder = root / f"{model}-{n}-{setting}-{algorithm}-{seed}"
             result = run_trial(folder, study, algorithm, seed, epochs, population)
             rows.append(dict(model=model, months=n, setting=setting, **result))
@@ -96,8 +111,10 @@ def experiment(models=("supply",), algorithms=("DE",), months=(60,), seeds=(20,)
 
     trials = pd.DataFrame(rows)
     trials.to_csv(root / "trials.csv", index=False)
-    for n, subset in trials[trials.model == "tradeoff"].groupby("months"):
-        frontier(subset).to_csv(root / f"frontier-{n}.csv", index=False)
+    for (model, n), subset in trials.groupby(["model", "months"]):
+        if model in OBJECTIVES:
+            tag = str(n) if model == "tradeoff" else f"{model}-{n}"
+            frontier(subset, OBJECTIVES[model]).to_csv(root / f"frontier-{tag}.csv", index=False)
     summary = trials.groupby(["model", "months", "setting", "algorithm"])["score"].agg(
         ["count", "min", "median", "mean", "std", "max"])
     summary.to_csv(root / "summary.csv")
@@ -113,6 +130,8 @@ def main(default_models=None):
     parser.add_argument("--epochs", type=int, default=30)
     parser.add_argument("--population", type=int, default=20)
     parser.add_argument("--curve", choices=CURVES, default="weed")
+    parser.add_argument("--thresholds", nargs="+", type=float, default=[0.75],
+                        help="Minimum volumetric reliabilities for epsilon.")
     parser.add_argument("--weights", nargs="+", type=float, default=[0.5],
                         help="Supply weights for " + ", ".join(WEIGHTED))
     parser.add_argument("--no-evaporation", dest="evaporation", action="store_false")

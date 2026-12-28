@@ -8,6 +8,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from src.models.problem import OBJECTIVES
 
 GROUP = ["model", "months", "setting"]
 
@@ -80,12 +81,15 @@ def report(root):
 
     for csv in root.glob("frontier-*.csv"):
         front = pd.read_csv(csv)
-        n = int(csv.stem.split("-")[1])
-        subset = trials[(trials.model == "tradeoff") & (trials.months == n)]
+        parts = csv.stem.split("-")
+        n = int(parts[-1])
+        model = parts[1] if len(parts) == 3 else "tradeoff"
+        subset = trials[(trials.model == model) & (trials.months == n)]
+        x, y = OBJECTIVES[model]
         fig, ax = plt.subplots(figsize=(6, 4))
-        ax.scatter(subset.supply_loss, subset.hydro_loss, color="#9dabb8", label="Trials")
-        ax.scatter(front.supply_loss, front.hydro_loss, color="#007c83", label="Nondominated")
-        ax.set(title=f"Supply and generation · {n} months", xlabel="Supply loss", ylabel="Hydropower loss")
+        ax.scatter(subset[x], subset[y], color="#9dabb8", label="Trials")
+        ax.scatter(front[x], front[y], color="#007c83", label="Feasible nondominated")
+        ax.set(title=f"{model.title()} · {n} months", xlabel=x, ylabel=y)
         ax.legend(frameon=False)
         save(fig, out / csv.stem)
     return out
