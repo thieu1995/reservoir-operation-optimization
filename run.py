@@ -36,9 +36,20 @@ def run_trial(folder, study, algorithm, seed, epochs, population):
                 **stats)
 
 
+def frontier(trials):
+    """Keep distinct nondominated feasible outcomes for a single horizon."""
+    feasible = trials[trials.below_min_mcm <= 1e-8]
+    ordered = feasible.sort_values(["supply_loss", "hydro_loss"])
+    # In ascending supply loss order only a strict improvement in hydro survives.
+    previous = ordered.hydro_loss.cummin().shift(fill_value=np.inf)
+    return ordered[ordered.hydro_loss < previous]
+
+
 def experiment(models=("supply",), algorithms=("DE",), months=(60,), seeds=(20,),
                epochs=30, population=20, curve="weed", evaporation=True, inflow_factor=1.,
-               output=None):
+               output=None, weights=(0.5,)):
+    if not weights or len(set(weights)) != len(weights) or not all(0 <= w <= 1 for w in weights):
+        raise ValueError("Supply weights must be unique and in [0, 1]")
     if not 1 <= epochs <= 100000 or not 10 <= population <= 10000 or population % 2:
         raise ValueError("Use 1–100000 epochs and an even population of 10–10000")
     for values, choices in [(models, MODELS), (algorithms, ALGORITHMS), (months, HORIZONS),
@@ -53,20 +64,25 @@ def experiment(models=("supply",), algorithms=("DE",), months=(60,), seeds=(20,)
                     versions={p: version(p) for p in ("mealpy", "numpy", "scipy", "pandas", "matplotlib")},
                     models=models, algorithms=algorithms, months=months, seeds=seeds,
                     epochs=epochs, population=population, curve=curve,
-                    evaporation=evaporation, inflow_factor=inflow_factor)
+                    evaporation=evaporation, inflow_factor=inflow_factor, weights=weights)
     (root / "settings.json").write_text(json.dumps(metadata, indent=2))
     rows = []
     for model, n in product(models, months):
-        study = Study(model, load_dez(n, evaporation, inflow_factor), curve)
-        for algorithm, seed in product(algorithms, seeds):
-            folder = root / f"{model}-{n}-{algorithm}-{seed}"
+        data = load_dez(n, evaporation, inflow_factor)
+        grid = weights if model == "tradeoff" else [0.5]
+        for weight, algorithm, seed in product(grid, algorithms, seeds):
+            study = Study(model, data, curve, weight)
+            setting = f"w{weight}" if model == "tradeoff" else "default"
+            folder = root / f"{model}-{n}-{setting}-{algorithm}-{seed}"
             result = run_trial(folder, study, algorithm, seed, epochs, population)
-            rows.append(dict(model=model, months=n, **result))
+            rows.append(dict(model=model, months=n, setting=setting, **result))
             print(folder, f"score={result['score']:.6g}", flush=True)
             pd.DataFrame(rows).to_csv(root / "trials.csv", index=False)
 
     trials = pd.DataFrame(rows)
-    summary = trials.groupby(["model", "months", "algorithm"])["score"].agg(
+    for n, subset in trials[trials.model == "tradeoff"].groupby("months"):
+        frontier(subset).to_csv(root / f"frontier-{n}.csv", index=False)
+    summary = trials.groupby(["model", "months", "setting", "algorithm"])["score"].agg(
         ["count", "min", "median", "mean", "std", "max"])
     summary.to_csv(root / "summary.csv")
     return root
@@ -81,6 +97,8 @@ def main(default_models=None):
     parser.add_argument("--epochs", type=int, default=30)
     parser.add_argument("--population", type=int, default=20)
     parser.add_argument("--curve", choices=CURVES, default="weed")
+    parser.add_argument("--weights", nargs="+", type=float, default=[0.5],
+                        help="Supply weights for tradeoff only. Hydro receives 1 minus this value.")
     parser.add_argument("--no-evaporation", dest="evaporation", action="store_false")
     parser.add_argument("--inflow-factor", type=float, default=1.)
     parser.add_argument("--output", help="New directory, defaults to results/<timestamp>")

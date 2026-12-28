@@ -82,7 +82,7 @@ def metrics(data, trace):
     )
 
 
-MODELS = ("supply", "hydro")
+MODELS = ("supply", "hydro", "tradeoff")
 
 
 @dataclass(frozen=True)
@@ -90,6 +90,7 @@ class Study:
     model: str
     data: Series
     curve: str = "weed"
+    weight: float = 0.5
 
     @property
     def dimensions(self):
@@ -99,5 +100,9 @@ class Study:
         """Decode unit-interval decisions and return scalar loss, diagnostics and trace."""
         trace = simulate(self.data, x * self.data.outlet, self.curve)
         stats = metrics(self.data, trace)
-        loss = stats[self.model + "_loss"]
+        if self.model == "tradeoff":
+            # Both losses are dimensionless sums over the same months.
+            loss = self.weight * stats["supply_loss"] + (1 - self.weight) * stats["hydro_loss"]
+        else:
+            loss = stats[self.model + "_loss"]
         return loss + 100 * stats["below_min_mcm"] / self.data.minimum, stats, trace
