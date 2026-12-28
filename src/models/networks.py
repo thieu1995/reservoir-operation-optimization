@@ -39,3 +39,26 @@ def parallel(data, x, curve):
     trace["fill_gap"] = gap
     stats["balance_loss"] = np.sum(gap**2)
     return stats, trace
+
+
+def transfer(data, x, curve):
+    """Two separate demand centres connected by a one-way pumped canal."""
+    donor_need = .4 * data.demand
+    buyer_need = data.demand - donor_need
+    # Donor serves its own demand first. Only the remaining controlled
+    # release can enter the canal, after passing through the first turbine.
+    target = np.resize(x, len(data.inflow)) * 200.
+    donor = simulate(replace(data, inflow=.7 * data.inflow), donor_need + target, curve)
+    local = np.minimum(donor["release"], donor_need)
+    exported = donor["release"] - local
+    canal_loss = .1 * exported
+    inflow = .3 * data.inflow + exported - canal_loss
+    buyer = simulate(replace(data, inflow=inflow), buyer_need, curve)
+    stats, trace = combined(data, {"donor": donor, "buyer": buyer}, local + buyer["release"])
+    # Pumping energy in GWh for a 40 m lift, 80% efficiency and MCM volumes.
+    pumping = 9.81 * 40 * exported / (.8 * 3600)
+    trace.update(exported=exported, canal_loss=canal_loss, pumping_gwh=pumping,
+                 donor_delivery=local, buyer_delivery=buyer["release"])
+    stats.update(pumping_gwh=pumping.sum(), net_gwh=stats["energy_gwh"] - pumping.sum(),
+                 transfer_mcm=exported.sum(), pump_loss=np.sum(exported / 200.))
+    return stats, trace
