@@ -1,0 +1,48 @@
+{
+  "python": "3.11.15",
+  "git_head": "c551eef1157b44016a2ecf060a8156da0945b3a4",
+  "data_sha256": "56168e9911079c57af601698c1266ae21181aed17d4d7f1f4f43803ff1361695",
+  "versions": {
+    "mealpy": "3.1.0",
+    "numpy": "2.4.6",
+    "scipy": "1.17.1",
+    "pandas": "3.1.2",
+    "matplotlib": "3.11.2"
+  },
+  "models": [
+    "supply",
+    "hydro",
+    "tradeoff",
+    "hedging",
+    "robust",
+    "environment",
+    "flood",
+    "cascade"
+  ],
+  "algorithms": [
+    "DE",
+    "PSO",
+    "GWO",
+    "WOA",
+    "SCA",
+    "GA"
+  ],
+  "months": [
+    60
+  ],
+  "seeds": [
+    20,
+    21,
+    22,
+    23,
+    24
+  ],
+  "epochs": 30,
+  "population": 20,
+  "curve": "weed",
+  "evaporation": true,
+  "inflow_factor": 1.0,
+  "weights": [
+    0.5
+  ]
+}
