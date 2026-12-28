@@ -1,6 +1,8 @@
 import tempfile
+import runpy
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import pandas as pd
 
@@ -9,6 +11,19 @@ from report import paired_results
 
 
 class RunnerTests(unittest.TestCase):
+    def test_original_entry_points(self):
+        # Regression for #1. Both scripts must build a MEALPY 3 problem and
+        # complete a solve using the new bounds and Agent interfaces.
+        with tempfile.TemporaryDirectory() as tmp:
+            for script, model in [("script_wsr", "supply"), ("script_hro", "hydro")]:
+                folder = Path(tmp) / model
+                args = [script, "--epochs", "1", "--population", "10", "--output", str(folder)]
+                with patch("sys.argv", args):
+                    runpy.run_module(script, run_name="__main__")
+                trial = pd.read_csv(folder / "trials.csv").iloc[0]
+                self.assertEqual(trial.model, model)
+                self.assertEqual(trial.evaluations, 20)
+
     def test_paired_results(self):
         rows = pd.DataFrame(dict(model="hydro", months=60, setting="default",
                                  algorithm=["DE", "DE", "GA", "GA"],
