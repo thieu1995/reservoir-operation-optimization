@@ -1,6 +1,6 @@
 # Reservoir models and interpretation
 
-[Back to the experiments](../README.md) · [Simulation code](../src/models/problem.py)
+[Back to the experiments](../README.md) · [Water balance](../src/models/water.py) · [Objectives](../src/models/problem.py) · [New network models and Pareto experiments](networks.md)
 
 ## Monthly balance
 
@@ -44,7 +44,7 @@ Only controlled releases contribute to generation. Energy assumes the specified 
 
 ## Objectives and policy choices
 
-Supply loss **U** is the sum of squared deviations ((D − Y) / 831.1)², where D is demand and Y is release except in the environmental case. It penalizes overdelivery as well as underdelivery. Hydropower loss **Hₚ** is the sum of (1 − P / 650). For weighted cases the score before storage penalties is wU + (1 − w)V. Each V is defined below. The scales of the two objectives can differ, so a weight of 0.5 need not imply equal influence.
+Supply loss **U** is the sum of squared deviations ((D − Y) / 831.1)², where D is demand and Y is release or the explicit delivery when modeled. It penalizes overdelivery as well as underdelivery. Hydropower loss **Hₚ** is the sum of (1 − P / 650) for one plant. For the two-objective weighted cases below the score before storage penalties is wU + (1 − w)V. The scales of the two objectives can differ, so a weight of 0.5 need not imply equal influence.
 
 The following variants adapt ideas from the linked research. Their numerical stress factors, weights and simplified routing are experimental choices for this repository.
 

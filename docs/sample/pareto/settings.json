@@ -1,0 +1,33 @@
+{
+  "algorithm": "NSGA-II",
+  "model": "confluence",
+  "months": 60,
+  "seeds": [
+    20,
+    21,
+    22,
+    23,
+    24
+  ],
+  "population": 30,
+  "generations": 15,
+  "curve": "weed",
+  "inflow_factor": 1.2,
+  "evaporation": true,
+  "objectives": [
+    "supply_loss",
+    "hydro_loss",
+    "flood_loss"
+  ],
+  "min_reliability": 0.75,
+  "python": "3.11.15",
+  "git_head": "b7e0fb1e1580a6936285e3ecadbde075919c2e38",
+  "data_sha256": "56168e9911079c57af601698c1266ae21181aed17d4d7f1f4f43803ff1361695",
+  "versions": {
+    "mealpy": "3.1.0",
+    "numpy": "2.4.6",
+    "scipy": "1.17.1",
+    "pandas": "3.1.2",
+    "matplotlib": "3.11.2"
+  }
+}

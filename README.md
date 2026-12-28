@@ -2,6 +2,8 @@
 
 Run monthly reservoir experiments with Python 3.8+ and [MEALPY 3.1.0+](https://pypi.org/project/mealpy/). This repository contains research scripts, a Dez Reservoir dataset and examples for comparing release schedules and operating rules. Run all commands from the repository root.
 
+Explore **13 formulations, 20 MEALPY optimizers and direct NSGA-II search**. Start with a [single-reservoir example](examples/first_run.py) or jump to [multi-reservoir Pareto experiments](#multi-reservoir-pareto-experiments).
+
 ![Example of a seasonal hedging rule showing delivery, spill and end storage over five years](docs/sample/operation-hedging-60-default.png)
 
 ## First experiment
@@ -36,15 +38,21 @@ Use `python run.py --help` for all options. The original commands `python script
 | `environment` | How much water remains in the river after diversion? | N releases | [environment](examples/environment.py) |
 | `flood` | Can seasonal storage targets reduce large monthly outflows? | 12 monthly targets | [flood](examples/flood.py) |
 | `cascade` | How should two reservoirs coordinate power and downstream supply? | 2N releases | [cascade](examples/cascade.py) |
+| `epsilon` | How much energy can be produced under a minimum water service commitment? | N releases | [epsilon](examples/epsilon.py) |
+| `parallel` | How should two reservoirs share demand and balance reserves? | 24 monthly rule parameters | [parallel](examples/parallel.py) |
+| `transfer` | How much pumping energy is needed to relieve shortages in a second basin? | 12 monthly transfer targets | [transfer](examples/transfer.py) |
+| `confluence` | Can three reservoirs coordinate supply, generation and high-flow mitigation? | 36 monthly targets | [confluence](examples/confluence.py) |
+| `network` | How do travel delays affect supply, power and river flows across four reservoirs? | 4N releases | [network](examples/network.py) |
 
 Run any example as a module, for instance `python -m examples.robust`. The [model notes](docs/models.md) give the equations, assumptions, sources and limitations. The additional scenarios are illustrative research designs. Only the single-reservoir input series comes from the bundled Dez file.
 
 ## Design a comparison
 
-- Choose from DE, GA, PSO, GWO, WOA and SCA. The [optimizer registry](src/models/mha.py) gives the exact classes and parameters.
+- Choose from DE, GA, PSO, GWO, WOA, SCA, JADE, FPA, HHO, MFO, JA, SMA, BBO, SOS, EO, AEO, TLO, AOA, GBO and HS. See the [optimizer registry](src/models/mha.py) and [cost comparison](examples/optimizers.py).
 - Combine `--months 60 240 480` with independent optimizer seeds. These horizons overlap. They are unsuitable as independent validation sets.
 - Test water availability with `--inflow-factor 0.75` or switch off net surface losses and gains with `--no-evaporation`.
-- For `tradeoff`, `environment`, `flood` and `cascade`, `--weights` specifies the supply share. The second loss receives the remaining weight. The default is 0.5.
+- For `tradeoff`, `environment`, `flood`, `cascade`, `parallel` and `transfer`, `--weights` specifies the supply share. The second loss receives the remaining weight. The default is 0.5.
+- For `epsilon`, sweep volumetric reliability targets with `--thresholds 0.6 0.7 0.8`. Check `reliability_gap` before using a schedule.
 - For hydropower, check the [three elevation curves](docs/models.md#elevation-and-generation) before comparing scores with earlier studies. The default is `--curve weed`.
 
 ```bash
@@ -53,6 +61,28 @@ python report.py results/preferences
 ```
 
 For a larger study, edit the seed list, epochs and population in [comparison.py](examples/comparison.py). Check evaluation counts and computing time. One robust evaluation runs three scenarios. One cascade evaluation simulates two reservoirs. Keep the model, horizon, objective weights, curve and inputs fixed when ranking optimizers.
+
+## Multi-reservoir Pareto experiments
+
+For three objectives, each preference triple gives the weights of supply, generation and either high-flow loss (`confluence`) or environmental shortfall (`network`). The default assigns equal weights. Use one of these approaches or run both in separate folders.
+
+```bash
+python run.py --models network --algorithms JADE GWO --preferences 0.6,0.3,0.1 0.2,0.4,0.4 --seeds 20 21 --output results/weighted
+python report.py results/weighted
+
+python pareto.py --model network --population 40 --generations 30 --seeds 20 21 --output results/direct
+python report.py results/direct
+```
+
+[NSGA-II](src/models/nsga2.py) is implemented separately from MEALPY. It uses dominance and crowding distance on the original objectives. It supports the nine multi-objective cases. The direct runner saves final populations in `population.csv`, the pooled feasible front in `pareto.csv`, per-generation counts in `history.csv` and monthly balances for each retained decision. An empty front means the search found no feasible final candidate.
+
+### Compare Pareto sets on the same budget
+
+Run `python -m examples.pareto_comparison` to reproduce the [three-reservoir study](docs/networks.md#matched-budget-comparison). Each method uses 480 search evaluations and returns 30 candidates per seed. The [sample](docs/sample/pareto/comparison.csv) contains five seeds per method. The chart below shows the [pooled NSGA-II front](docs/sample/pareto/pareto.csv). Each colored dot represents a feasible nondominated solution. Color encodes the third objective.
+
+![NSGA-II supply versus hydropower losses colored by monthly high-flow loss](docs/sample/pareto/pareto.png)
+
+For a compatibility check across all cases, run `python -m examples.full_grid`. Its deliberately small budget is intended for testing. See [model assumptions, network diagrams and sources](docs/networks.md) before interpreting results.
 
 ## Read the results
 
@@ -63,6 +93,7 @@ For a larger study, edit the seed list, epochs and population in [comparison.py]
 | `summary.csv` | Count, minimum, median, mean, sample standard deviation and maximum by case and algorithm |
 | `<run>/` | Normalized decisions, monthly balance, convergence history and trial metadata |
 | `frontier-<months>.csv` | Distinct nondominated feasible outcomes sampled by `tradeoff` |
+| `frontier-<model>-<months>.csv` | Other multi-objective cases, with separate frontiers for each model and horizon |
 | `validation.csv` | Held-out performance from the hedging and robust examples |
 | `report/` | Median and rank tables, paired seed differences for multiple algorithms, PDF and PNG figures |
 
