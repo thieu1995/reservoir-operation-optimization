@@ -1,85 +1,11 @@
-"""Monthly Dez experiments. All volumes in million cubic metres (MCM)."""
+"""Experiment definitions and objective functions."""
 from dataclasses import dataclass, replace
-from pathlib import Path
 
 import numpy as np
-from scipy.io import loadmat
 
-DATA = Path(__file__).resolve().parents[1] / "data" / "Dez_data.mat"
-HORIZONS = (60, 240, 480)
-# Coefficients in ascending powers of storage. See README before comparing scores.
-CURVES = {
-    "weed": (249.833, 0.05872, -1.73e-5, 1.526e-9),
-    "pdf": (249.83364, 0.58720, -1.37e-5, 1.526e-9),
-    "legacy": (249.83364, 0.58720, -1.37e-5, 1.562e-9),
-}
-CAPACITY_MW = 650.0
-PLANT_FACTOR = 0.417
-
-
-@dataclass(frozen=True)
-class Series:
-    inflow: np.ndarray
-    demand: np.ndarray
-    loss_mm: np.ndarray
-    initial: float = 1430.
-    minimum: float = 830.
-    maximum: float = 3340.
-    outlet: float = 1000.
-
-
-def load_dez(months, evaporation=True, inflow_factor=1.0):
-    if months not in HORIZONS or not np.isfinite(inflow_factor) or inflow_factor < 0:
-        raise ValueError("Expected 60, 240 or 480 months and a finite nonnegative inflow factor")
-    data = loadmat(DATA)
-    inflow, demand, loss = (data[key + str(months)].ravel().astype(float)
-                            for key in ("Inflow", "Demand", "Loss"))
-    return Series(inflow * inflow_factor, demand, loss if evaporation else np.zeros(months))
-
-
-def simulate(data, request, curve="weed"):
-    """Request can be a schedule or a rule of (month index, available active water)."""
-    n = len(data.inflow)
-    storage = np.empty(n + 1)
-    storage[0] = data.initial
-    requested, release, loss, spill = np.empty((4, n))
-    feedback = callable(request)
-    for t, inflow in enumerate(data.inflow):
-        # Negative net evaporation represents a gain. Limit losses to water present.
-        area = 11.291 + 0.0157 * storage[t]
-        loss[t] = min(data.loss_mm[t] * area / 1000, storage[t] + inflow)
-        water = storage[t] + inflow - loss[t]
-        active = max(0., water - data.minimum)
-        requested[t] = request(t, active) if feedback else request[t]
-        # Repair infeasible releases before scoring. Never manufacture water in drought.
-        release[t] = min(max(0., requested[t]), data.outlet, active)
-        spill[t] = max(0., water - release[t] - data.maximum)
-        storage[t+1] = water - release[t] - spill[t]
-
-    level = np.polynomial.polynomial.polyval(storage, CURVES[curve])
-    head = (level[:-1] + level[1:]) / 2 - 172.
-    # Convert MCM per 30-day month to m³/s. Spill bypasses the turbine.
-    flow = release * 1e6 / (30 * 86400)
-    power = np.clip(9.81 * 0.9 * flow * head / (1000 * PLANT_FACTOR), 0, CAPACITY_MW)
-    return dict(inflow=data.inflow, demand=data.demand, start=storage[:-1], loss=loss,
-                requested=requested, release=release, spill=spill, end=storage[1:],
-                head_m=head, power_mw=power)
-
-
-def metrics(data, trace):
-    error = data.demand - trace.get("delivery", trace["release"])
-    deficit = np.maximum(error, 0.)
-    power = trace["power_mw"]
-    return dict(
-        supply_loss=np.sum((error / data.demand.max()) ** 2),
-        hydro_loss=np.sum(1 - power / CAPACITY_MW),
-        deficit_mcm=deficit.sum(), worst_deficit_mcm=deficit.max(),
-        reliability=np.mean(deficit <= 1e-8),
-        volume_reliability=1 - deficit.sum() / data.demand.sum(),
-        energy_gwh=power.sum() * PLANT_FACTOR * 30 * 24 / 1000,
-        spill_mcm=trace["spill"].sum(), final_mcm=trace["end"][-1],
-        below_min_mcm=np.maximum(data.minimum - trace["end"], 0.).sum(),
-    )
+from .water import (CAPACITY_MW, CURVES, DATA, HORIZONS, PLANT_FACTOR, Series,
+                    load_dez, metrics, simulate)
+from .networks import parallel
 
 
 def hedging_rule(data, x):
@@ -103,6 +29,7 @@ OBJECTIVES = {
     "flood": ("supply_loss", "flood_loss"),
     "cascade": ("supply_loss", "hydro_loss"),
     "epsilon": ("deficit_mcm", "hydro_loss"),
+    "parallel": ("supply_loss", "balance_loss"),
 }
 MODELS = ("supply", "hydro", "hedging", "robust", *OBJECTIVES)
 WEIGHTED = tuple(m for m in OBJECTIVES if m != "epsilon")
@@ -118,6 +45,8 @@ class Study:
 
     @property
     def dimensions(self):
+        if self.model == "parallel":
+            return 24
         if self.model == "cascade":
             return 2 * len(self.data.inflow)
         if self.model == "flood":
@@ -132,6 +61,10 @@ class Study:
             return self.robust_score(x)
         if self.model == "cascade":
             return self.cascade_score(x)
+        if self.model == "parallel":
+            stats, trace = parallel(self.data, x, self.curve)
+            loss = self.weight * stats["supply_loss"] + (1 - self.weight) * stats["balance_loss"]
+            return loss + 100 * stats["below_min_mcm"] / self.data.minimum, stats, trace
         if self.model == "hedging":
             request = hedging_rule(self.data, x)
         elif self.model == "flood":

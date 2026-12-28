@@ -1,0 +1,41 @@
+"""Synthetic multi-reservoir experiments driven by a single catchment record."""
+from dataclasses import replace
+
+import numpy as np
+
+from .water import CAPACITY_MW, metrics, simulate
+
+
+def combined(data, stations, delivery):
+    """Report totals and retain each station's water balance for independent audits."""
+    trace = {key: sum(tr[key] for tr in stations.values())
+             for key in ("start", "end", "release", "requested", "loss", "spill")}
+    trace.update(inflow=data.inflow, demand=data.demand, delivery=delivery,
+                 power_mw=sum(tr["power_mw"] for tr in stations.values()))
+    shortfall = 0.
+    for name, tr in stations.items():
+        shortfall += np.maximum(data.minimum - tr["end"], 0.).sum()
+        trace.update({name + "_" + k: v for k, v in tr.items() if k != "demand"})
+    stats = metrics(data, trace)
+    # Normalize power by installed system capacity. Check the reserve at each
+    # plant separately so surplus storage elsewhere cannot hide violations.
+    stats.update(hydro_loss=np.sum(1 - trace["power_mw"] / (CAPACITY_MW * len(stations))),
+                 below_min_mcm=shortfall)
+    return stats, trace
+
+
+def parallel(data, x, curve):
+    """Two independent outlets serve one demand, with seasonal sharing rules."""
+    # The first twelve decisions hedge total demand. The other twelve allocate
+    # the request before local storage constraints are applied at either plant.
+    fractions, shares = np.split(x, 2)
+    total = data.demand * np.resize(fractions, len(data.inflow))
+    left = total * np.resize(shares, len(total))
+    a = simulate(replace(data, inflow=.65 * data.inflow), left, curve)
+    b = simulate(replace(data, inflow=.35 * data.inflow), total - left, curve)
+    stats, trace = combined(data, {"a": a, "b": b}, a["release"] + b["release"])
+    # Both plants have the same active capacity. Compare end-of-month fill ratios.
+    gap = (a["end"] - b["end"]) / (data.maximum - data.minimum)
+    trace["fill_gap"] = gap
+    stats["balance_loss"] = np.sum(gap**2)
+    return stats, trace
