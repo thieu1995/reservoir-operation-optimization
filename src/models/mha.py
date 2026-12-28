@@ -1,5 +1,6 @@
-"""Small, explicit registry of MEALPY 3 optimizers used in the experiments."""
-from mealpy import DE, GA, GWO, PSO, SCA, WOA, FloatVar
+"""Explicit registry of MEALPY 3 optimizers used in the experiments."""
+from mealpy import (AEO, AOA, BBO, DE, EO, FPA, GA, GBO, GWO, HHO, HS, JA,
+                    MFO, PSO, SCA, SMA, SOS, TLO, WOA, FloatVar)
 
 ALGORITHMS = {
     "DE": DE.OriginalDE,
@@ -8,6 +9,23 @@ ALGORITHMS = {
     "WOA": WOA.OriginalWOA,
     "SCA": SCA.OriginalSCA,
     "GA": GA.BaseGA,
+    # Adaptive differential evolution and flower pollination
+    "JADE": DE.JADE,
+    "FPA": FPA.OriginalFPA,
+    # Swarm and population-based methods
+    "HHO": HHO.OriginalHHO,
+    "MFO": MFO.OriginalMFO,
+    "JA": JA.OriginalJA,
+    "SMA": SMA.OriginalSMA,
+    "BBO": BBO.OriginalBBO,
+    "SOS": SOS.OriginalSOS,
+    # Physics, systems, teaching, mathematics and music
+    "EO": EO.OriginalEO,
+    "AEO": AEO.OriginalAEO,
+    "TLO": TLO.OriginalTLO,
+    "AOA": AOA.OriginalAOA,
+    "GBO": GBO.OriginalGBO,
+    "HS": HS.OriginalHS,
 }
 
 
