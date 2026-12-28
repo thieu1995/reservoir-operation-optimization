@@ -96,8 +96,8 @@ def hedging_rule(data, x):
     return request
 
 
-MODELS = ("supply", "hydro", "tradeoff", "hedging", "robust", "environment", "flood")
-WEIGHTED = ("tradeoff", "environment", "flood")
+MODELS = ("supply", "hydro", "tradeoff", "hedging", "robust", "environment", "flood", "cascade")
+WEIGHTED = ("tradeoff", "environment", "flood", "cascade")
 
 
 @dataclass(frozen=True)
@@ -109,6 +109,8 @@ class Study:
 
     @property
     def dimensions(self):
+        if self.model == "cascade":
+            return 2 * len(self.data.inflow)
         if self.model == "flood":
             return 12
         if self.model in ("hedging", "robust"):
@@ -119,6 +121,8 @@ class Study:
         """Decode unit-interval decisions and return scalar loss, diagnostics and trace."""
         if self.model == "robust":
             return self.robust_score(x)
+        if self.model == "cascade":
+            return self.cascade_score(x)
         if self.model == "hedging":
             request = hedging_rule(self.data, x)
         elif self.model == "flood":
@@ -160,6 +164,26 @@ class Study:
             loss = self.weight * stats["supply_loss"] + (1 - self.weight) * stats["eco_loss"]
         else:
             loss = stats[self.model + "_loss"]
+        return loss + 100 * stats["below_min_mcm"] / self.data.minimum, stats, trace
+
+    def cascade_score(self, x):
+        """Two identical synthetic plants in series, with zero monthly routing lag."""
+        upstream, downstream = np.split(x * self.data.outlet, 2)
+        upper = replace(self.data, inflow=.7 * self.data.inflow)
+        first = simulate(upper, upstream, self.curve)
+        # Route both spill and controlled releases. Split the original catchment
+        # inflow so the local tributary does not duplicate upstream runoff.
+        local = .3 * self.data.inflow
+        lower = replace(self.data, inflow=local + first["release"] + first["spill"])
+        trace = simulate(lower, downstream, self.curve)
+        stats = metrics(lower, trace)
+        stats.update(upper_final_mcm=first["end"][-1], upper_spill_mcm=first["spill"].sum())
+        stats["below_min_mcm"] += np.maximum(upper.minimum - first["end"], 0.).sum()
+        stats["energy_gwh"] += first["power_mw"].sum() * PLANT_FACTOR * 30 * 24 / 1000
+        stats["hydro_loss"] = .5 * (stats["hydro_loss"] + np.sum(1 - first["power_mw"] / CAPACITY_MW))
+        trace.update(local_inflow=local)
+        trace.update({"upper_" + k: v for k, v in first.items() if k != "demand"})
+        loss = self.weight * stats["supply_loss"] + (1 - self.weight) * stats["hydro_loss"]
         return loss + 100 * stats["below_min_mcm"] / self.data.minimum, stats, trace
 
     def robust_score(self, x):
