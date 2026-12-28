@@ -69,10 +69,10 @@ def experiment(models=("supply",), algorithms=("DE",), months=(60,), seeds=(20,)
     rows = []
     for model, n in product(models, months):
         data = load_dez(n, evaporation, inflow_factor)
-        grid = weights if model == "tradeoff" else [0.5]
+        grid = weights if model in ("tradeoff", "environment") else [0.5]
         for weight, algorithm, seed in product(grid, algorithms, seeds):
             study = Study(model, data, curve, weight)
-            setting = f"w{weight}" if model == "tradeoff" else "default"
+            setting = f"w{weight}" if model in ("tradeoff", "environment") else "default"
             folder = root / f"{model}-{n}-{setting}-{algorithm}-{seed}"
             result = run_trial(folder, study, algorithm, seed, epochs, population)
             rows.append(dict(model=model, months=n, setting=setting, **result))
@@ -98,7 +98,7 @@ def main(default_models=None):
     parser.add_argument("--population", type=int, default=20)
     parser.add_argument("--curve", choices=CURVES, default="weed")
     parser.add_argument("--weights", nargs="+", type=float, default=[0.5],
-                        help="Supply weights for tradeoff only. Hydro receives 1 minus this value.")
+                        help="Supply weights for tradeoff and environment.")
     parser.add_argument("--no-evaporation", dest="evaporation", action="store_false")
     parser.add_argument("--inflow-factor", type=float, default=1.)
     parser.add_argument("--output", help="New directory, defaults to results/<timestamp>")

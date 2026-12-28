@@ -67,7 +67,7 @@ def simulate(data, request, curve="weed"):
 
 
 def metrics(data, trace):
-    error = data.demand - trace["release"]
+    error = data.demand - trace.get("delivery", trace["release"])
     deficit = np.maximum(error, 0.)
     power = trace["power_mw"]
     return dict(
@@ -96,7 +96,7 @@ def hedging_rule(data, x):
     return request
 
 
-MODELS = ("supply", "hydro", "tradeoff", "hedging", "robust")
+MODELS = ("supply", "hydro", "tradeoff", "hedging", "robust", "environment")
 
 
 @dataclass(frozen=True)
@@ -119,12 +119,25 @@ class Study:
         request = (hedging_rule(self.data, x) if self.model == "hedging"
                    else x * self.data.outlet)
         trace = simulate(self.data, request, self.curve)
+        if self.model == "environment":
+            # Illustrative pass-through target below the diversion. Spill stays in
+            # the river, so only the remaining requirement uses turbine outflow.
+            target = 0.3 * self.data.inflow
+            reserved = np.maximum(0., target - trace["spill"])
+            delivery = np.minimum(self.data.demand, np.maximum(0., trace["release"] - reserved))
+            river = trace["release"] + trace["spill"] - delivery
+            trace.update(target=target, delivery=delivery, river=river)
         stats = metrics(self.data, trace)
         if self.model == "tradeoff":
             # Both losses are dimensionless sums over the same months.
             loss = self.weight * stats["supply_loss"] + (1 - self.weight) * stats["hydro_loss"]
         elif self.model == "hedging":
             loss = stats["supply_loss"]
+        elif self.model == "environment":
+            gap = np.maximum(0., target - river)
+            stats.update(eco_deficit_mcm=gap.sum(), eco_reliability=np.mean(gap <= 1e-8),
+                         eco_loss=np.sum((gap / self.data.demand.max()) ** 2))
+            loss = self.weight * stats["supply_loss"] + (1 - self.weight) * stats["eco_loss"]
         else:
             loss = stats[self.model + "_loss"]
         return loss + 100 * stats["below_min_mcm"] / self.data.minimum, stats, trace
