@@ -7,6 +7,7 @@ from itertools import product
 import json
 from pathlib import Path
 import platform
+import subprocess
 import time
 
 import numpy as np
@@ -14,6 +15,15 @@ import pandas as pd
 
 from src.models.mha import ALGORITHMS, solve
 from src.models.problem import CURVES, DATA, HORIZONS, MODELS, WEIGHTED, Study, load_dez
+
+
+def revision():
+    """Keep downloaded source archives usable even when Git is unavailable."""
+    try:
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=Path(__file__).parent,
+                                       stderr=subprocess.DEVNULL, text=True).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
 
 
 def run_trial(folder, study, algorithm, seed, epochs, population):
@@ -50,8 +60,10 @@ def experiment(models=("supply",), algorithms=("DE",), months=(60,), seeds=(20,)
                output=None, weights=(0.5,)):
     if not weights or len(set(weights)) != len(weights) or not all(0 <= w <= 1 for w in weights):
         raise ValueError("Supply weights must be unique and in [0, 1]")
-    if not 1 <= epochs <= 100000 or not 10 <= population <= 10000 or population % 2:
-        raise ValueError("Use 1–100000 epochs and an even population of 10–10000")
+    if not 1 <= epochs <= 100000 or not 10 <= population <= 10000:
+        raise ValueError("Use 1–100000 epochs and a population of 10–10000")
+    if not np.isfinite(inflow_factor) or inflow_factor < 0:
+        raise ValueError("Inflow factor must be finite and nonnegative")
     for values, choices in [(models, MODELS), (algorithms, ALGORITHMS), (months, HORIZONS),
                             (seeds, range(2**32))]:
         if not values or len(set(values)) != len(values) or any(v not in choices for v in values):
@@ -60,7 +72,8 @@ def experiment(models=("supply",), algorithms=("DE",), months=(60,), seeds=(20,)
         raise ValueError("Unknown curve")
     root = Path(output or datetime.now().strftime("results/%Y%m%d-%H%M%S-%f"))
     root.mkdir(parents=True, exist_ok=False)
-    metadata = dict(python=platform.python_version(), data_sha256=hashlib.sha256(DATA.read_bytes()).hexdigest(),
+    metadata = dict(python=platform.python_version(), git_head=revision(),
+                    data_sha256=hashlib.sha256(DATA.read_bytes()).hexdigest(),
                     versions={p: version(p) for p in ("mealpy", "numpy", "scipy", "pandas", "matplotlib")},
                     models=models, algorithms=algorithms, months=months, seeds=seeds,
                     epochs=epochs, population=population, curve=curve,
@@ -77,9 +90,12 @@ def experiment(models=("supply",), algorithms=("DE",), months=(60,), seeds=(20,)
             result = run_trial(folder, study, algorithm, seed, epochs, population)
             rows.append(dict(model=model, months=n, setting=setting, **result))
             print(folder, f"score={result['score']:.6g}", flush=True)
-            pd.DataFrame(rows).to_csv(root / "trials.csv", index=False)
+            # Keep completed trials recoverable if a long campaign is interrupted.
+            with (folder / "trial.json").open("w") as stream:
+                json.dump(rows[-1], stream, default=float, indent=2)
 
     trials = pd.DataFrame(rows)
+    trials.to_csv(root / "trials.csv", index=False)
     for n, subset in trials[trials.model == "tradeoff"].groupby("months"):
         frontier(subset).to_csv(root / f"frontier-{n}.csv", index=False)
     summary = trials.groupby(["model", "months", "setting", "algorithm"])["score"].agg(

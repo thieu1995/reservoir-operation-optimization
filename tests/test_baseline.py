@@ -6,6 +6,19 @@ from src.models.problem import HORIZONS, Series, Study, load_dez, simulate
 
 
 class BaselineTests(unittest.TestCase):
+    def test_curve_and_flow_conversion(self):
+        data = Series(np.array([100.]), np.ones(1), np.zeros(1))
+        elevation = 249.833 + .05872 * 1430 - 1.73e-5 * 1430**2 + 1.526e-9 * 1430**3
+        expected = 9.81 * .9 * (100 / 2.592) * (elevation - 172) / 417
+        self.assertAlmostEqual(simulate(data, [100.])["power_mw"][0], expected)
+
+    def test_evaporation_below_reserve(self):
+        data = Series(np.zeros(1), np.ones(1), np.array([100.]), initial=830.)
+        score, stats, tr = Study("supply", data).evaluate(np.ones(1))
+        self.assertEqual(tr["release"][0], 0.)
+        self.assertAlmostEqual(stats["below_min_mcm"], .1 * (11.291 + .0157 * 830))
+        self.assertGreater(score, 1.)
+
     def test_balance(self):
         for n in HORIZONS:
             data = load_dez(n)
